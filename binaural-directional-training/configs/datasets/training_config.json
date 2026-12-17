@@ -1,0 +1,11 @@
+{
+  "dataset_type": "audio_dir",
+  "epoch_size": 5000,
+  "hrir_path": "CIPIC/HRIRs",
+  "speech_datasets": [
+    {
+      "id": "speech training",
+      "path": "/Users/schristianson/Desktop/BinauralTraining/TIMIT/data/TRAIN"
+    }
+  ]
+}
