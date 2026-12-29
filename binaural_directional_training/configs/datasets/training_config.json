@@ -1,5 +1,5 @@
 {
-  "dataset_type": "audio_dir",
+  "dataset_type": "train",
   "epoch_size": 5000,
   "hrir_path": "CIPIC/HRIRs",
   "speech_datasets": [

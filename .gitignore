@@ -13,3 +13,6 @@ wheels/
 CIPIC/
 TIMIT/
 
+# Generated binaural features
+outputs/binaural_features_testing/
+

@@ -89,6 +89,10 @@ def coherence(X_L, X_R, mask, eps=1e-12):
 
     S_RR = masked_mean(X_R.abs().square(), mask)
 
-    return S_LR.abs().square() / (
-        S_LL * S_RR
-    ).clamp_min(eps)
+    return S_LR.abs().square() / (S_LL * S_RR).clamp_min(eps)
+
+def log_magnitude(X_l, X_r, eps=1e-10):
+    mag_l = 20 * torch.log10(X_l.abs().clamp_min(eps))
+    mag_r = 20 * torch.log10(X_r.abs().clamp_min(eps))
+
+    return mag_l, mag_r

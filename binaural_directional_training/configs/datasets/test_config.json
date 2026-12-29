@@ -1,0 +1,19 @@
+{
+  "dataset_type": "test",
+  "speech_datasets": [
+    {
+      "id": "speech validation",
+      "path": "/Users/schristianson/Desktop/BinauralTraining/TIMIT/data/TEST"
+    }
+  ],
+  "param_config": {
+    "hrir_subject":["subject_003","subject_044"],
+    "rt60":[0,0.5,1.0],
+    "snr_ratio":[15,5,-5],
+    "source_azimuth":[-45],
+    "source_distance":[1.5],
+    "noise_azimuth":[-90,-15,60],
+    "noise_distance":[1.5]
+  },
+  "validation_seed": 6600
+}
