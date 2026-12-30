@@ -1,0 +1,15 @@
+{
+    "database_version": "1.0",
+    "sample_rate": 16000,
+    "num_subjects": 36,
+    "room_dimensions": [6.0, 5.0, 3.0],
+    "receiver_position": [3.0, 2.5, 1.5],
+    "receiver_orientation": 0,
+    "source_directivity": "omnidirectional",
+    "sampling_method": "latin_hypercube",
+    "distance_range": [1.0, 2.0],
+    "rt60_values": [0.0, 0.25, 0.5, 0.75, 1.0],
+    "positions_per_group": [36, 3],
+    "random_seed": 42,
+    "dtype": "float32"
+}

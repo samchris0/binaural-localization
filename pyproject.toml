@@ -9,9 +9,11 @@ dependencies = [
     "ipykernel>=7.3.0",
     "matplotlib>=3.10.9",
     "pathlib>=1.0.1",
+    "prefigure>=0.0.10",
     "pyroomacoustics>=0.11.0",
     "scipy>=1.15.3",
     "seaborn>=0.13.2",
     "sofar>=1.3.0",
     "torch>=2.14.1",
+    "tqdm>=4.70.2",
 ]

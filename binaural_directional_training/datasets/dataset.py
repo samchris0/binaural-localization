@@ -1,8 +1,11 @@
+import json
+
 import numpy as np
 import torch
 
 from pathlib import Path
 from scipy.io import wavfile
+from scipy.signal import fftconvolve
 
 from pyroomacoustics.directivities import MeasuredDirectivityFile
 from pyroomacoustics.doa.grid import GridSphere
@@ -12,48 +15,56 @@ from .utils.load_hrirs import get_hrirs
 
 class SampleDataset(torch.utils.data.Dataset):
 
-    def __init__(self,
-                 speech_datasets,
-                 hrirs,
-                 rng: np.random.Generator,
-                 min_rt = None,
-                 max_rt = None,
-                 rt_list = None,
-                 validation_seed=None,):
+    def __init__(self, speech_datasets, brir_database, rng: np.random.Generator,
+                 validation_seed=None):
         
         self.validation_seed = validation_seed
-
-        self.hrirs = hrirs
-        self.hrir_subjects = list(hrirs.keys())
         self.rng = rng
-        self.min_rt = min_rt
-        self.max_rt = max_rt
-        self.rt_list = rt_list
+        database_path = Path(brir_database)
+        plan_path = database_path / "simulation_plan.json"
+        if not plan_path.is_file():
+            raise ValueError(f"BRIR simulation plan does not exist: {plan_path}")
+        with plan_path.open() as f:
+            plan = json.load(f)
+        
+        # Each group shares the same subject and room. Only completed files are
+        # included, so an interrupted database build can still be used.
+        groups = {}
+        for sample in plan["samples"]:
+            rt = sample["rt60_target"]
+            path = (database_path / sample["subject_id"] / f"rt_{rt:.3f}"
+                    / f"brir_{sample['brir_idx']:04d}.npz")
+            if path.is_file():
+                groups.setdefault((sample["subject_id"], rt), []).append((path, sample))
+        if not groups:
+            raise ValueError(f"No matching BRIR files found in {database_path}")
+        self.brir_groups = list(groups.items())
 
         self.audio_filenames = []
         for config in speech_datasets:
-            dir_path = config["path"]
-            self.audio_filenames.extend(list(Path(dir_path).rglob("*.wav")))
-
+            self.audio_filenames.extend(Path(config["path"]).rglob("*.wav"))
         self.audio_filenames = sorted(self.audio_filenames)
 
-    def _sample_source_position(self, receiver_position, rng,
-                            r_min=1.0, r_max=2.0):
+    @staticmethod
+    def _load_brir(entry, fs):
+        path, planned = entry
+        with np.load(path, allow_pickle=False) as data:
+            brir = data["brir"]
+            metadata = json.loads(data["metadata"].item())
+        if any(metadata.get(key) != value for key, value in planned.items()):
+            raise ValueError(f"BRIR metadata does not match the plan: {path}")
+        if (brir.ndim != 2 or brir.shape[0] != 2 or brir.shape[1] == 0
+                or brir.shape[1] != metadata.get("n_samples")
+                or not np.issubdtype(brir.dtype, np.floating)
+                or not np.isfinite(brir).all()):
+            raise ValueError(f"Invalid BRIR array: {path}")
+        if metadata.get("fs") != fs:
+            raise ValueError(f"BRIR sample rate does not match speech ({fs} Hz): {path}")
+        return brir, metadata
 
-        azimuth = rng.uniform(0, 360)
-        distance = rng.uniform(r_min, r_max)
-
-        theta = np.deg2rad(azimuth)
-
-        direction = np.array([
-            np.cos(theta),
-            np.sin(theta),
-            0.0
-        ])
-
-        position = receiver_position + distance * direction
-
-        return position, azimuth, distance
+    @staticmethod
+    def _apply_brir(signal, brir):
+        return np.stack([fftconvolve(signal, ear, mode="full") for ear in brir])
 
     # return angular separation
     def _angular_separation(self, a, b):
@@ -113,9 +124,7 @@ class SampleDataset(torch.utils.data.Dataset):
                     rng,
                     ):
 
-        subject = self.hrir_subjects[rng.integers(len(self.hrir_subjects))]
-        subject_data = self.hrirs[subject]
-        dir_left, dir_right = subject_data["directivities"]
+        (subject, rt), entries = self.brir_groups[rng.integers(len(self.brir_groups))]
 
         train_voice = self.audio_filenames[idx]
         # TIMIT converted audio files are named like SA1.WAV.wav.
@@ -146,82 +155,37 @@ class SampleDataset(torch.utils.data.Dataset):
         if not np.isfinite(speech_power) or speech_power < 1e-10:
             return None
 
-        # create rt generators
-        if self.min_rt is not None and self.max_rt is not None:
-            rt = rng.uniform(self.min_rt, self.max_rt)
-        elif self.rt_list:
-            rt = self.rt_list[rng.integers(len(self.rt_list))]
-        else:
-            rt = 0
+        if speech_audio.ndim != 1:
+            raise ValueError(f"Expected mono speech audio: {train_voice}")
 
-        # create room
-        room = create_room(rt)
+        n_interference = rng.choice([0, 1, 2], p=[0.3, 0.4, 0.3])
+        speech_brir, speech_info = self._load_brir(entries[rng.integers(len(entries))], fs)
+        speech_az = speech_info["azimuth"]
+        speech_dist = speech_info["distance"]
+        speech_image = self._apply_brir(speech_audio, speech_brir)
 
-        #select number of intereferences
-        n_interference = rng.choice(
-            [0, 1, 2],
-            p=[0.3, 0.4, 0.3]
-        )
-
-        # set receiver in center of room
-        receiver = np.array(room.shoebox_dim) / 2.0
-
-        speech_pos, speech_az, speech_dist = self._sample_source_position(receiver, rng)
-
-        noise_positions = [
-            self._sample_source_position(receiver, rng)
-            for _ in range(n_interference)
-        ]
-
-        #add speech and noise sources to room
-        room.add_source(
-            speech_pos,
-            signal=speech_audio
-        )
-
+        noise_images = []
         interferences = []
-        for noise_pos, noise_az, noise_dist in noise_positions:
-            noise = self._generate_pink_noise(
-                len(speech_audio),
-                fs,
-                rng
-            )
-
-            room.add_source(
-                noise_pos,
-                signal=noise
-            )
-
+        for _ in range(n_interference):
+            noise_brir, noise_info = self._load_brir(entries[rng.integers(len(entries))], fs)
+            noise = self._generate_pink_noise(len(speech_audio), fs, rng)
+            noise_images.append(self._apply_brir(noise, noise_brir))
             interferences.append({
-                "noise_az": noise_az,
-                "noise_dist": noise_dist,
-                "angular_separation":self._angular_separation(noise_az,speech_az)
+                "noise_az": noise_info["azimuth"],
+                "noise_dist": noise_info["distance"],
+                "angular_separation": self._angular_separation(noise_info["azimuth"], speech_az),
             })
-        
-        # add receiver
-        room.add_microphone(
-            receiver,
-            directivity=dir_left
-        )
 
-        room.add_microphone(
-            receiver,
-            directivity=dir_right
-        )
-        
-        # generate samples
-        room.compute_rir()
-        premix = room.simulate(return_premix=True)
-        
-        if premix is None or premix.ndim != 3 or premix.shape[0] < 1:
-            raise ValueError("Room simulation did not return the expected source signals")
-
-        speech_image = premix[0] 
+        # BRIR lengths can differ even within a room; preserve each full tail.
+        max_length = max([speech_image.shape[-1]] + [image.shape[-1] for image in noise_images])
+        speech_image = np.pad(speech_image, ((0, 0), (0, max_length - speech_image.shape[-1])))
+        noise_images = [np.pad(image, ((0, 0), (0, max_length - image.shape[-1])))
+                        for image in noise_images]
 
         # add signal to noise ratio
         if n_interference > 0:
             
-            noise_images = premix[1:]
+            noise_images = np.stack(noise_images)
 
             snr_db = rng.uniform(-5, 20)
 
@@ -266,14 +230,15 @@ class SampleDataset(torch.utils.data.Dataset):
 
 def _collate_samples(batch):
     """Pad room responses to the longest example; retain variable metadata."""
-    audio, metadata = zip(*batch)
-    lengths = torch.tensor([sample.shape[-1] for sample in audio])
+    mixtures, targets, metadata = zip(*batch)
+    lengths = torch.tensor([sample.shape[-1] for sample in mixtures])
     max_length = int(lengths.max())
-    padded = torch.stack([
-        torch.nn.functional.pad(sample, (0, max_length - sample.shape[-1]))
-        for sample in audio
-    ])
-    return padded, lengths, list(metadata)
+    def pad(samples):
+        return torch.stack([
+            torch.nn.functional.pad(sample, (0, max_length - sample.shape[-1]))
+            for sample in samples
+        ])
+    return pad(mixtures), pad(targets), lengths, list(metadata)
 
 
 def _seed_worker(worker_id):
@@ -294,24 +259,18 @@ def create_dataloader_from_config(dataset_config, rng, batch_size, num_workers=0
     if validation_seed is not None:
         shuffle = False
 
-    hrir_path = Path(dataset_config["hrir_path"])
-    if hrir_path:
-        hrirs = get_hrirs(hrir_path)
-    else:
-        hrirs = get_hrirs()
+    brir_database = dataset_config.get("brir_database")
+    if not brir_database:
+        raise ValueError("dataset config must specify brir_database")
 
-    min_rt = dataset_config.get("min_rt")
-    max_rt = dataset_config.get("max_rt")
-    rt_list = dataset_config.get("rt_list")
+    dataset = SampleDataset(
+        speech_datasets, brir_database, rng,
+        validation_seed=validation_seed,
+        min_rt=dataset_config.get("min_rt"),
+        max_rt=dataset_config.get("max_rt"),
+        rt_list=dataset_config.get("rt_list"),
+    )
 
-    dataset = SampleDataset(speech_datasets, 
-                            hrirs,
-                            rng, 
-                            validation_seed=validation_seed,
-                            min_rt=min_rt,
-                            max_rt=max_rt,
-                            rt_list=rt_list)
-    
     if not dataset:
         raise ValueError("No .wav files found in speech_datasets")
 
