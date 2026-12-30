@@ -3,7 +3,7 @@
   "speech_datasets": [
     {
       "id": "speech validation",
-      "path": "/Users/schristianson/Desktop/BinauralTraining/TIMIT/data/TEST"
+      "path": "TIMIT/data/TEST"
     }
   ],
   "validation_seed": 6600,

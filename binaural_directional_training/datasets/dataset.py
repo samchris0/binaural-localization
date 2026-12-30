@@ -13,6 +13,14 @@ from pyroomacoustics.doa.grid import GridSphere
 from .utils.room_simulation import create_room
 from .utils.load_hrirs import get_hrirs
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _project_path(path):
+    """Resolve relative dataset paths against the project root."""
+    path = Path(path).expanduser()
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
 class SampleDataset(torch.utils.data.Dataset):
 
     def __init__(self, speech_datasets, brir_database, rng: np.random.Generator,
@@ -20,7 +28,7 @@ class SampleDataset(torch.utils.data.Dataset):
         
         self.validation_seed = validation_seed
         self.rng = rng
-        database_path = Path(brir_database)
+        database_path = _project_path(brir_database)
         plan_path = database_path / "simulation_plan.json"
         if not plan_path.is_file():
             raise ValueError(f"BRIR simulation plan does not exist: {plan_path}")
@@ -42,7 +50,7 @@ class SampleDataset(torch.utils.data.Dataset):
 
         self.audio_filenames = []
         for config in speech_datasets:
-            self.audio_filenames.extend(Path(config["path"]).rglob("*.wav"))
+            self.audio_filenames.extend(_project_path(config["path"]).rglob("*.wav"))
         self.audio_filenames = sorted(self.audio_filenames)
 
     @staticmethod
@@ -252,7 +260,7 @@ def create_dataloader_from_config(dataset_config, rng, batch_size, num_workers=0
     if not speech_datasets or any(not config.get("path") for config in speech_datasets):
         raise ValueError("speech_datasets must contain entries with a path")
     for config in speech_datasets:
-        if not Path(config["path"]).is_dir():
+        if not _project_path(config["path"]).is_dir():
             raise ValueError(f"Speech directory does not exist: {config['path']}")
 
     validation_seed = dataset_config.get("validation_seed")
@@ -344,7 +352,7 @@ class TestDataset(torch.utils.data.Dataset):
         self.audio_filenames = []
         for config in speech_datasets:
             dir_path = config["path"]
-            self.audio_filenames.extend(list(Path(dir_path).rglob("*.wav")))
+            self.audio_filenames.extend(list(_project_path(dir_path).rglob("*.wav")))
 
         self.audio_filenames = sorted(self.audio_filenames)
 

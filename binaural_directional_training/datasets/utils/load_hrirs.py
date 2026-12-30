@@ -8,7 +8,7 @@ from scipy.signal import resample_poly
 from pyroomacoustics.doa.grid import GridSphere
 from pyroomacoustics.directivities import MeasuredDirectivity, Rotation3D
 
-ROOT = Path("CIPIC/HRIRs")
+ROOT = Path(__file__).resolve().parents[3] / "CIPIC" / "HRIRs"
 
 def create_directivities(hrir, positions, fs):
 
