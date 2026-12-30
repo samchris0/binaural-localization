@@ -266,9 +266,6 @@ def create_dataloader_from_config(dataset_config, rng, batch_size, num_workers=0
     dataset = SampleDataset(
         speech_datasets, brir_database, rng,
         validation_seed=validation_seed,
-        min_rt=dataset_config.get("min_rt"),
-        max_rt=dataset_config.get("max_rt"),
-        rt_list=dataset_config.get("rt_list"),
     )
 
     if not dataset:
